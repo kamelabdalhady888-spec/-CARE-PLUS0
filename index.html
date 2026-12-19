@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>داشبورد CARE PLUS</title>
+<style>
+*{box-sizing:border-box;font-family:Tahoma,Arial,sans-serif}
+body{margin:0;background:#f4f6f8;color:#222}
+header{background:#0a7d6b;color:#fff;padding:14px 20px;display:flex;justify-content:space-between;align-items:center}
+nav{display:flex;gap:8px;padding:12px 20px;background:#fff;border-bottom:1px solid #ddd}
+nav button{border:0;padding:10px 18px;border-radius:8px;background:#e8eef0;cursor:pointer;font-size:15px}
+nav button.on{background:#0a7d6b;color:#fff}
+main{padding:20px}
+.card{background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;box-shadow:0 1px 4px #0001}
+table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden}
+th,td{padding:10px;text-align:right;border-bottom:1px solid #eee}
+th{background:#eef3f4}
+img.p{width:50px;height:50px;object-fit:cover;border-radius:8px}
+input,select,textarea{padding:8px;border:1px solid #ccc;border-radius:8px;width:100%;margin:4px 0}
+button.b{background:#0a7d6b;color:#fff;border:0;padding:8px 14px;border-radius:8px;cursor:pointer}
+button.d{background:#c0392b}
+.tag{padding:3px 10px;border-radius:12px;font-size:13px;background:#ddd}
+.new{background:#f9c74f}.prep{background:#90caf9}.ship{background:#ce93d8}.done{background:#a5d6a7}
+.low{color:#c0392b;font-weight:bold}
+#modal{display:none;position:fixed;inset:0;background:#0007;align-items:center;justify-content:center}
+#modal .card{width:min(460px,92%);max-height:90vh;overflow:auto}
+</style>
+</head>
+<body>
+<header><h2>CARE PLUS</h2><span id="live">● متصل</span></header>
+<nav>
+<button data-t="orders" class="on">الطلبات</button>
+<button data-t="products">المنتجات</button>
+<button data-t="stock">المخزون</button>
+</nav>
+<main id="view"></main>
+<div id="modal"><div class="card" id="form"></div></div>
+
+<script>
+// ====== الباك اند: عدل هنا بس ======
+const API_BASE = 'https://YOUR-BACKEND-URL';
+const TOKEN = localStorage.getItem('token') || '';
+async function call(path, method = 'GET', body, isForm) {
+  const h = TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {};
+  if (body && !isForm) h['Content-Type'] = 'application/json';
+  const r = await fetch(API_BASE + path, { method, headers: h, body: isForm ? body : body ? JSON.stringify(body) : undefined });
+  if (!r.ok) throw new Error('خطأ ' + r.status);
+  return r.status === 204 ? null : r.json();
+}
+const api = {
+  products: () => call('/products'),
+  saveProduct: (p) => p.id ? call('/products/' + p.id, 'PUT', p) : call('/products', 'POST', p),
+  delProduct: (id) => call('/products/' + id, 'DELETE'),
+  upload: (file) => { const f = new FormData(); f.append('file', file); return call('/upload', 'POST', f, true); },
+  orders: () => call('/orders'),
+  setStatus: (id, status) => call('/orders/' + id + '/status', 'PUT', { status })
+};
+// ====================================
+
+let tab = 'orders', products = [], orders = [], seen = new Set(), first = true;
+const $ = (s) => document.querySelector(s);
+const statuses = { new: 'جديد', prep: 'تجهيز', ship: 'توصيل', done: 'تم' };
+
+function beep() {
+  try { const c = new AudioContext(), o = c.createOscillator(); o.connect(c.destination); o.frequency.value = 880; o.start(); setTimeout(() => o.stop(), 300); } catch (e) {}
+}
+
+document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach((x) => x.classList.remove('on'));
+  b.classList.add('on'); tab = b.dataset.t; render();
+});
+
+function render() {
+  if (tab === 'orders') renderOrders();
+  else if (tab === 'products') renderProducts();
+  else renderStock();
+}
+
+function renderOrders() {
+  $('#view').innerHTML = orders.map((o) => `
+  <div class="card">
+    <div style="display:flex;justify-content:space-between">
+      <b>طلب #${o.id} - ${o.customerName || ''}</b>
+      <span class="tag ${o.status}">${statuses[o.status] || o.status}</span>
+    </div>
+    <div>📞 ${o.phone || ''} | 📍 ${o.address || ''}</div>
+    <ul>${(o.items || []).map((i) => `<li>${i.name} × ${i.qty} = ${i.price * i.qty} جنيه</li>`).join('')}</ul>
+    <b>الإجمالي: ${o.total} جنيه</b>
+    <div style="margin-top:8px">
+      <select onchange="changeStatus('${o.id}', this.value)">
+        ${Object.entries(statuses).map(([k, v]) => `<option value="${k}" ${k === o.status ? 'selected' : ''}>${v}</option>`).join('')}
+      </select>
+    </div>
+  </div>`).join('') || '<p>مفيش طلبات</p>';
+}
+
+async function changeStatus(id, s) { await api.setStatus(id, s); await loadOrders(); }
+
+function renderProducts() {
+  $('#view').innerHTML = `<button class="b" onclick="editProduct()">+ منتج جديد</button><br><br>
+  <table><tr><th>الصورة</th><th>الاسم</th><th>السعر</th><th>الكمية</th><th></th></tr>
+  ${products.map((p) => `<tr>
+    <td><img class="p" src="${p.image || ''}"></td><td>${p.name}</td><td>${p.price} جنيه</td><td>${p.stock}</td>
+    <td><button class="b" onclick="editProduct('${p.id}')">تعديل</button>
+    <button class="b d" onclick="removeProduct('${p.id}')">حذف</button></td></tr>`).join('')}</table>`;
+}
+
+function renderStock() {
+  $('#view').innerHTML = `<table><tr><th>المنتج</th><th>الكمية</th><th>تعديل سريع</th></tr>
+  ${products.map((p) => `<tr><td>${p.name}</td>
+    <td class="${p.stock < 10 ? 'low' : ''}">${p.stock}${p.stock < 10 ? ' ⚠ قليل' : ''}</td>
+    <td><input type="number" value="${p.stock}" style="width:90px" onchange="quickStock('${p.id}', this.value)"></td></tr>`).join('')}</table>`;
+}
+
+async function quickStock(id, v) {
+  const p = products.find((x) => x.id == id); p.stock = +v;
+  await api.saveProduct(p); renderStock();
+}
+
+function editProduct(id) {
+  const p = products.find((x) => x.id == id) || { name: '', price: '', stock: 0, image: '', description: '' };
+  $('#form').innerHTML = `<h3>${p.id ? 'تعديل منتج' : 'منتج جديد'}</h3>
+  <img id="prev" class="p" src="${p.image}" style="width:100px;height:100px">
+  <input type="file" id="f_img" accept="image/*">
+  <input id="f_name" placeholder="الاسم" value="${p.name}">
+  <input id="f_price" type="number" placeholder="السعر" value="${p.price}">
+  <input id="f_stock" type="number" placeholder="الكمية" value="${p.stock}">
+  <textarea id="f_desc" placeholder="الوصف">${p.description || ''}</textarea>
+  <button class="b" id="save">حفظ</button>
+  <button class="b d" onclick="$('#modal').style.display='none'">إلغاء</button>`;
+  $('#modal').style.display = 'flex';
+  $('#save').onclick = async () => {
+    const file = $('#f_img').files[0];
+    let image = p.image;
+    if (file) image = (await api.upload(file)).url;
+    await api.saveProduct({ ...p, name: $('#f_name').value, price: +$('#f_price').value, stock: +$('#f_stock').value, description: $('#f_desc').value, image });
+    $('#modal').style.display = 'none'; await loadProducts();
+  };
+}
+
+async function removeProduct(id) {
+  if (!confirm('متأكد من الحذف؟')) return;
+  await api.delProduct(id); await loadProducts();
+}
+
+async function loadProducts() { products = await api.products(); render(); }
+
+async function loadOrders() {
+  try {
+    orders = await api.orders();
+    orders.forEach((o) => { if (!seen.has(o.id)) { seen.add(o.id); if (!first) beep(); } });
+    first = false; $('#live').textContent = '● متصل';
+    if (tab === 'orders') render();
+  } catch (e) { $('#live').textContent = '○ انقطع الاتصال'; }
+}
+
+loadProducts(); loadOrders();
+setInterval(loadOrders, 8000);
+</script>
+</body>
+</html>
